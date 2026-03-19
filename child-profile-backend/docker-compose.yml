@@ -1,0 +1,101 @@
+
+  services:
+    # MySQL Database
+    profile-db:
+      image: mysql:8.0
+      container_name: profile-mysql
+      environment:
+        MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+        MYSQL_DATABASE: profile-backend
+      ports:
+        - "3309:3306"  # Use 3309 to avoid conflicts with local MySQL
+      volumes:
+        - profile_db_data:/var/lib/mysql
+        - ./docker/mysql/init:/docker-entrypoint-initdb.d
+      networks:
+        - profile-network
+      healthcheck:
+        test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot"]
+        timeout: 20s
+        retries: 10
+      restart: unless-stopped
+
+    # Spring Boot Application
+    profile-app:
+      build:
+        context: .
+        dockerfile: Dockerfile
+      container_name: profile-backend
+      depends_on:
+        profile-db:
+          condition: service_healthy
+      environment:
+        # Database configuration
+        SPRING_DATASOURCE_URL: jdbc:mysql://profile-db:3306/profile-backend?useSSL=false&serverTimezone=UTC
+        SPRING_DATASOURCE_USERNAME: root
+        SPRING_DATASOURCE_PASSWORD:
+
+        # JPA configuration
+        SPRING_JPA_HIBERNATE_DDL_AUTO: update
+        SPRING_JPA_SHOW_SQL: false
+
+        # Logging
+        LOGGING_LEVEL_COM_PROFILE: INFO
+
+        # Application profile
+        SPRING_PROFILES_ACTIVE: docker
+      ports:
+        - "5003:5003"
+      volumes:
+        - app_logs:/app/logs
+      networks:
+        - profile-network
+      healthcheck:
+        test: ["CMD", "curl", "-f", "http://localhost:5003/api/health"]
+        interval: 30s
+        timeout: 10s
+        retries: 3
+        start_period: 60s
+      restart: unless-stopped
+
+    # Redis for caching (optional)
+    profile-redis:
+      image: redis:7-alpine
+      container_name: profile-redis
+      ports:
+        - "6379:6379"
+      volumes:
+        - redis_data:/data
+      networks:
+        - profile-network
+      healthcheck:
+        test: ["CMD", "redis-cli", "ping"]
+        interval: 10s
+        timeout: 3s
+        retries: 3
+      restart: unless-stopped
+
+    # Nginx reverse proxy (optional)
+    profile-nginx:
+      image: nginx:alpine
+      container_name: profile-nginx
+      depends_on:
+        - profile-app
+      ports:
+        - "80:80"
+        - "443:443"
+      volumes:
+        - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf
+        - ./docker/nginx/ssl:/etc/nginx/ssl
+      networks:
+        - profile-network
+      restart: unless-stopped
+
+  volumes:
+    profile_db_data:
+    redis_data:
+    app_logs:
+
+  networks:
+    profile-network:
+      driver: bridge
